@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Realistic Formula Car Game</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #87CEFA; }
+  #hud {
+    position: absolute; top: 10px; left: 10px; color: #fff; font-size: 22px; z-index: 10;
+    background: rgba(0,0,0,0.3); padding: 10px; border-radius: 8px;
+  }
+  #controls { position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: center; gap: 20px; z-index: 10; }
+  button { padding: 12px 20px; font-size: 18px; border-radius: 10px; border: none; cursor:pointer; }
+  #colorPicker { position:absolute; top:10px; right:10px; z-index:10; font-size:18px; }
+</style>
+</head>
+<body>
+<div id="hud">Score: 0 | Speed: 0 | Lane: 0</div>
+<div id="controls">
+  <button onclick="moveLeft()">⬅️ Left</button>
+  <button onclick="moveRight()">Right ➡️</button>
+</div>
+<select id="colorPicker" onchange="changeCarColor(this.value)">
+  <option value="#ff0000">Red</option>
+  <option value="#00ffcc">Mint</option>
+  <option value="#0000ff">Blue</option>
+  <option value="#ffff00">Yellow</option>
+  <option value="#ffffff">White</option>
+</select>
+
+<canvas id="gameCanvas"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+<script>
+// ---------------- THREE.JS SETUP ----------------
+const canvas = document.getElementById("gameCanvas");
+const renderer = new THREE.WebGLRenderer({canvas});
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+
+// Realistic sky gradient
+scene.background = new THREE.Color(0x87CEFA);
+
+// Camera
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.1, 2000);
+camera.position.set(0,6,18);
+camera.lookAt(0,0,0);
+
+// Light
+const light = new THREE.DirectionalLight(0xffffff, 1);
+light.position.set(5,10,5);
+scene.add(light);
+
+// ---------------- FORMULA CAR ----------------
+const carGroup = new THREE.Group();
+const carBody = new THREE.Mesh(new THREE.BoxGeometry(1,0.5,4), new THREE.MeshStandardMaterial({color:"#ff0000"}));
+carBody.position.y = 1; carGroup.add(carBody);
+
+const cockpit = new THREE.Mesh(new THREE.BoxGeometry(0.6,0.6,1.2), new THREE.MeshStandardMaterial({color:"#eeeeee"}));
+cockpit.position.set(0,1.2,-0.5); carGroup.add(cockpit);
+
+const frontWing = new THREE.Mesh(new THREE.BoxGeometry(1.4,0.1,0.4), new THREE.MeshStandardMaterial({color:"#222"}));
+frontWing.position.set(0,0.5,1.8);
+const rearWing = new THREE.Mesh(new THREE.BoxGeometry(1.2,0.1,0.3), new THREE.MeshStandardMaterial({color:"#222"}));
+rearWing.position.set(0,1.1,-2.1);
+carGroup.add(frontWing,rearWing);
+
+function wheel(){ return new THREE.Mesh(new THREE.CylinderGeometry(0.4,0.4,0.3,16), new THREE.MeshStandardMaterial({color:"black"})); }
+let w1=wheel(); w1.rotation.z=Math.PI/2; w1.position.set(-0.7,0.4,1.5);
+let w2=wheel(); w2.rotation.z=Math.PI/2; w2.position.set(0.7,0.4,1.5);
+let w3=wheel(); w3.rotation.z=Math.PI/2; w3.position.set(-0.7,0.4,-1.5);
+let w4=wheel(); w4.rotation.z=Math.PI/2; w4.position.set(0.7,0.4,-1.5);
+carGroup.add(w1,w2,w3,w4);
+scene.add(carGroup);
+
+// ---------------- TRACK ----------------
+const trackWidth = 12;
+const trackLength = 3000;
+const road = new THREE.Mesh(new THREE.PlaneGeometry(trackWidth, trackLength), new THREE.MeshStandardMaterial({color:"#222"}));
+road.rotation.x = -Math.PI/2;
+scene.add(road);
+
+// Curbs
+function addCurb(x,color){
+  const curb = new THREE.Mesh(new THREE.PlaneGeometry(0.5, trackLength), new THREE.MeshStandardMaterial({color:color}));
+  curb.rotation.x=-Math.PI/2;
+  curb.position.set(x,0.01,0);
+  scene.add(curb);
+}
+addCurb(trackWidth/2,0xff0000);
+addCurb(-trackWidth/2,0xffffff);
+
+// Center dashed line
+for(let i=0;i<trackLength/10;i+=2){
+  const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.3,1), new THREE.MeshStandardMaterial({color:"white"}));
+  dash.rotation.x=-Math.PI/2;
+  dash.position.set(0,0.02,-i*10);
+  scene.add(dash);
+}
+
+// ---------------- TREES & GREENERY ----------------
+const trees=[];
+function addTree(x,z){
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.2,1), new THREE.MeshStandardMaterial({color:"brown"}));
+  const top = new THREE.Mesh(new THREE.ConeGeometry(1,2), new THREE.MeshStandardMaterial({color:"green"}));
+  trunk.position.set(x,0.5,z); top.position.set(x,2,z);
+  scene.add(trunk,top);
+  trees.push({trunk,top});
+}
+for(let i=0;i<120;i++){
+  addTree(-trackWidth/2-2,-i*15);
+  addTree(trackWidth/2+2,-i*15);
+}
+
+// ---------------- OBSTACLES ----------------
+let obstacles = [];
+let lastObstacleTime = 0;
+function spawnObstacle(){
+  let laneX = [-4,0,4][Math.floor(Math.random()*3)];
+  let type = Math.random();
+  let obs;
+  if(type<0.5){ obs = new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,1,16), new THREE.MeshStandardMaterial({color:"orange"})); obs.rotation.x=Math.PI/2; }
+  else { obs = new THREE.Mesh(new THREE.BoxGeometry(1.5,1.5,1.5), new THREE.MeshStandardMaterial({color:"red"})); }
+  obs.position.set(laneX,0.75,-300-Math.random()*200);
+  scene.add(obs); obstacles.push(obs);
+}
+
+// ---------------- SOUND ----------------
+const moveSFX = new Audio("https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg");
+const crashSFX = new Audio("https://actions.google.com/sounds/v1/impacts/crash.ogg");
+const engineSFX = new Audio("https://actions.google.com/sounds/v1/transport/car_engine_idle.ogg");
+engineSFX.loop=true; engineSFX.volume=0.5; engineSFX.play();
+
+// ---------------- CONTROLS ----------------
+let lane=0;
+function moveLeft(){ if(lane>-1){ lane--; moveSFX.play(); } }
+function moveRight(){ if(lane<1){ lane++; moveSFX.play(); } }
+window.addEventListener("keydown",(e)=>{ if(e.key==="ArrowLeft") moveLeft(); if(e.key==="ArrowRight") moveRight(); });
+
+// ---------------- CHANGE CAR COLOR ----------------
+function changeCarColor(color){
+  carBody.material.color.set(color); cockpit.material.color.set(color);
+  [w1,w2,w3,w4].forEach(w=>w.material.color.set(color==="#000"?"#222":color));
+}
+
+// ---------------- GAME LOOP ----------------
+let score=0;
+let speed=0.5;
+function loop(){
+  requestAnimationFrame(loop);
+  const now = performance.now();
+  speed = Math.min(1.5, speed+0.0005);
+
+  // Lane smooth & tilt
+  const targetX = lane*4;
+  carGroup.position.x += (targetX-carGroup.position.x)*0.2;
+  carGroup.rotation.z = -(carGroup.position.x-targetX)*0.1;
+
+  // Wheels rotation
+  [w1,w2,w3,w4].forEach(w=>w.rotation.x+=speed*0.2);
+
+  // Engine sound
+  engineSFX.playbackRate=0.8+speed*0.4; engineSFX.volume=0.3+speed*0.1;
+
+  // Move trees (background greenery)
+  trees.forEach(t=>{
+    t.trunk.position.z+=speed; t.top.position.z+=speed;
+    if(t.trunk.position.z>20){ t.trunk.position.z=-3000; t.top.position.z=-3000; }
+  });
+
+  // Obstacles
+  obstacles.forEach(o=>{
+    o.position.z+=speed*1.2;
+    if(o.position.z>20){ scene.remove(o); obstacles=obstacles.filter(ob=>ob!==o); }
+    if(o.position.z>0 && Math.abs(o.position.x-carGroup.position.x)<1.8){
+      crashSFX.currentTime=0; crashSFX.play();
+      if(navigator.vibrate) navigator.vibrate([300,100,300]);
+      alert(`CRASH! Score: ${score}`);
+      location.reload();
+    }
+  });
+
+  // Spawn obstacles safely
+  if(now - lastObstacleTime > 2000){ spawnObstacle(); lastObstacleTime=now; }
+
+  // Update score & speed HUD
+  score++;
+  document.getElementById("hud").innerText=`Score: ${score} | Speed: ${(speed*100).toFixed(0)} | Lane: ${lane}`;
+
+  renderer.render(scene,camera);
+}
+loop();
+
+// ---------------- RESIZE ----------------
+window.addEventListener("resize",()=>{
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  camera.aspect=window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+</script>
+</body>
+</html>
+
